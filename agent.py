@@ -74,11 +74,27 @@ def kubectl_describe(resource: str, name: str, namespace: str = "default") -> st
     )
     return (out.stdout or out.stderr)[:6000]
 
+def kubectl_logs(name: str, namespace: str = "default") -> str:
+    """Show the last 50 log lines of a pod, to find out what its application reported.
+
+    Args:
+        name: Exact pod name, as shown by kubectl_get.
+        namespace: Namespace of the pod.
+    """
+    valid = r"[a-z0-9]([-.a-z0-9]*[a-z0-9])?"
+    if not re.fullmatch(valid, name) or not re.fullmatch(valid, namespace):
+        return "Error: invalid name or namespace"
+    out = subprocess.run(
+        ["kubectl", "logs", name, "-n", namespace, "--tail=50"],
+        capture_output=True, text=True, timeout=30,
+    )
+    return (out.stdout or out.stderr)[-4000:] or "No log output."
 
 TOOLS = {
     "search_notes": search_notes,
     "kubectl_get": kubectl_get,
     "kubectl_describe": kubectl_describe,
+    "kubectl_logs": kubectl_logs,
 }
 
 SYSTEM = (
@@ -86,6 +102,7 @@ SYSTEM = (
     "search_notes first. For the live cluster, call kubectl_get. To explain "
     "why something is unhealthy, also call kubectl_describe on it. Base the "
     "cause only on tool output, and say so if it isn't shown."
+    "Say what the logs show, and don't claim a pod is healthy or serving traffic unless the output proves it."
 )
 
 
