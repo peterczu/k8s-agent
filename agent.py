@@ -1,4 +1,4 @@
-# Step 2: an agent with two tools: notes search and read-only kubectl.
+# Step 3: notes search, plus read-only kubectl get and describe.
 # Install:  uv add ollama qdrant-client
 # Env vars: QDRANT_URL, QDRANT_API_KEY
 import os
@@ -55,13 +55,37 @@ def kubectl_get(resource: str, namespace: str = "default") -> str:
     return (out.stdout or out.stderr)[-4000:]
 
 
-TOOLS = {"search_notes": search_notes, "kubectl_get": kubectl_get}
+def kubectl_describe(resource: str, name: str, namespace: str = "default") -> str:
+    """Show details and events for one object, to find out why it is unhealthy.
+
+    Args:
+        resource: One of pods, deployments, services, pvc, nodes.
+        name: Exact object name, as shown by kubectl_get.
+        namespace: Namespace of the object.
+    """
+    if resource not in ALLOWED - {"events"}:
+        return "Error: this resource cannot be described"
+    valid = r"[a-z0-9]([-.a-z0-9]*[a-z0-9])?"
+    if not re.fullmatch(valid, name) or not re.fullmatch(valid, namespace):
+        return "Error: invalid name or namespace"
+    out = subprocess.run(
+        ["kubectl", "describe", resource, name, "-n", namespace],
+        capture_output=True, text=True, timeout=30,
+    )
+    return (out.stdout or out.stderr)[:6000]
+
+
+TOOLS = {
+    "search_notes": search_notes,
+    "kubectl_get": kubectl_get,
+    "kubectl_describe": kubectl_describe,
+}
 
 SYSTEM = (
-    "You are a Kubernetes assistant. For any 'what is' question, you MUST call "
-    "search_notes first. For anything about the cluster, call kubectl_get. "
-    "If a question has both parts, call both. Never invent cluster output. "
-    "If the notes don't cover something, say so."
+    "You are a Kubernetes assistant. For any 'what is' question, call "
+    "search_notes first. For the live cluster, call kubectl_get. To explain "
+    "why something is unhealthy, also call kubectl_describe on it. Base the "
+    "cause only on tool output, and say so if it isn't shown."
 )
 
 
@@ -78,7 +102,8 @@ def ask(messages: list, question: str) -> str:
     messages.append({"role": "user", "content": question})
     for step in range(1, MAX_STEPS + 1):
         reply = ollama.chat(
-            model=MODEL, messages=messages, tools=list(TOOLS.values())
+            model=MODEL, messages=messages, tools=list(TOOLS.values()),
+            options={"num_ctx": 4096}, keep_alive="1m",
         ).message
         messages.append(reply)
 
